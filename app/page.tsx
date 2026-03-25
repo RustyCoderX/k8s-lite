@@ -1,65 +1,137 @@
-import Image from "next/image";
+"use client";
+
+import { useState, useEffect, useCallback } from "react";
+import { Job, JobsResponse, JobSubmitResponse } from "@/lib/types";
+import { JobForm } from "./components/JobForm";
+import { JobList } from "./components/JobList";
+import { Toast } from "./components/Toast";
+import { Header, Stats } from "./components/ui";
+import { AllowedImagesInfo } from "./components/AllowedImagesInfo";
+import { apiClient, ApiError } from "@/lib/api";
+import { JOB_POLL_INTERVAL } from "@/lib/constants";
 
 export default function Home() {
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [isLoadingJobs, setIsLoadingJobs] = useState(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [jobsError, setJobsError] = useState<string>();
+  const [toast, setToast] = useState<{ message: string; type: "success" | "error" | "info" } | null>(null);
+
+  // Fetch jobs list
+  const fetchJobs = useCallback(async () => {
+    try {
+      setIsLoadingJobs(true);
+      setJobsError(undefined);
+
+      const data = await apiClient.get<JobsResponse>("/api/jobs");
+      
+      if (data.success && data.data) {
+        setJobs(Array.isArray(data.data) ? data.data : []);
+      } else {
+        setJobs([]);
+      }
+    } catch (error) {
+      const message =
+        error instanceof ApiError
+          ? error.message
+          : error instanceof Error
+          ? error.message
+          : "Failed to load jobs";
+      
+      setJobsError(message);
+      console.error("Error fetching jobs:", error);
+    } finally {
+      setIsLoadingJobs(false);
+    }
+  }, []);
+
+  // Initial fetch and auto-refresh
+  useEffect(() => {
+    fetchJobs();
+    const interval = setInterval(fetchJobs, JOB_POLL_INTERVAL);
+    return () => clearInterval(interval);
+  }, [fetchJobs]);
+
+  // Submit job
+  const handleSubmitJob = async (image: string) => {
+    try {
+      setIsSubmitting(true);
+
+      const response = await apiClient.post<JobSubmitResponse>("/api/jobs", [
+        { image },
+      ]);
+
+      if (response.success) {
+        showToast(`Job submitted successfully for ${image}`, "success");
+        await fetchJobs();
+      } else {
+        throw new Error(response.error || "Failed to submit job");
+      }
+    } catch (error) {
+      const errorMessage =
+        error instanceof ApiError
+          ? error.message
+          : error instanceof Error
+          ? error.message
+          : "Failed to submit job";
+
+      showToast(errorMessage, "error");
+      throw new Error(errorMessage);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // Show toast notification
+  const showToast = (message: string, type: "success" | "error" | "info") => {
+    setToast({ message, type });
+  };
+
+  // Calculate stats
+  const stats = {
+    total: jobs.length,
+    running: jobs.filter((j) => j.status === "running").length,
+    completed: jobs.filter((j) => j.status === "completed").length,
+    failed: jobs.filter((j) => j.status === "failed").length,
+  };
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
+    <main className="min-h-full bg-gray-50">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <Header />
+
+        {jobs.length > 0 && (
+          <Stats
+            total={stats.total}
+            running={stats.running}
+            completed={stats.completed}
+            failed={stats.failed}
+          />
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-1">
+            <JobForm onSubmit={handleSubmitJob} isLoading={isSubmitting} />
+            <AllowedImagesInfo />
+          </div>
+          <div className="lg:col-span-2">
+            <JobList
+              jobs={jobs}
+              isLoading={isLoadingJobs}
+              error={jobsError}
+              onRefresh={fetchJobs}
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+          </div>
         </div>
-      </main>
-    </div>
+      </div>
+
+      {toast && (
+        <Toast
+          message={toast.message}
+          type={toast.type}
+          onClose={() => setToast(null)}
+        />
+      )}
+    </main>
   );
 }
